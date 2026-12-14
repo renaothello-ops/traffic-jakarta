@@ -77,7 +77,8 @@
     "crashTitle": "Something went wrong",
     "crashBody": "Please try again.",
     "tryAgain": "Try again",
-    "backToMap": "Back to map"
+    "backToMap": "Back to map",
+    "errorDetails": "Error details"
   },
   "notifications": {
     "title": "Notifications",
@@ -372,7 +373,9 @@
     "photoLoadFailed": "Could not load image.",
     "photoStorageNotConfigured": "Photo upload is not configured for this build.",
     "photosUnavailable": "Photo attachments are temporarily unavailable. You can still post a text report.",
-    "photoUploadSkipped": "Photo could not be uploaded. Your text report was posted without a photo."
+    "photoUploadSkipped": "Photo could not be uploaded. Your text report was posted without a photo.",
+    "photoUploadFailed": "The photo could not be uploaded, so nothing was posted. Try again, or remove the photo to post text only.",
+    "photoAnonymousNotAllowed": "Photos cannot be attached to anonymous posts yet. Remove the photo or turn off anonymous posting."
   },
   "quickReport": {
     "title": "Quick report",

@@ -58,13 +58,13 @@ function parsePost(id: string, data: Record<string, unknown>, fallbackTs: number
   return {
     id,
     type,
-    text: (data.text as string) ?? "",
+    text: typeof data.text === "string" ? data.text : "",
     lat: Number(data.lat ?? 0),
     lng: Number(data.lng ?? 0),
     createdAt: Number(data.createdAt ?? fallbackTs),
     ...(data.expiresAt != null ? { expiresAt: Number(data.expiresAt) } : {}),
     imageURL: (data.imageURL as string) || undefined,
-    username: (data.username as string) ?? "Anonymous",
+    username: typeof data.username === "string" ? data.username : "Anonymous",
     ownerUid: (data.ownerUid as string) || undefined,
     confirmCount: Number(data.confirmCount ?? 0),
     denyCount: Number(data.denCount ?? data.denyCount ?? 0),
@@ -240,9 +240,11 @@ export function listenActivePosts(
     (snap) => {
       if (stopped) return;
       const current = Date.now();
-      latestRows = snap.docs.map((d) =>
-        parsePost(d.id, d.data() as Record<string, unknown>, current)
-      );
+      // Drop rows whose coordinates are unusable: MapLibre throws
+      // "Invalid LngLat object" for NaN, which would crash the map screen.
+      latestRows = snap.docs
+        .map((d) => parsePost(d.id, d.data() as Record<string, unknown>, current))
+        .filter((p) => isValidCoordinate(p.lat, p.lng));
       emit();
     },
     (error) => {

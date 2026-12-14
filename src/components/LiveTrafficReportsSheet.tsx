@@ -55,12 +55,10 @@ export default function LiveTrafficReportsSheet({
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const data = await fetchLiveTrafficReports();
-      setApi(data);
-    } finally {
-      setLoading(false);
-    }
+    // fetchLiveTrafficReports never rejects; failures arrive as status "unavailable".
+    const data = await fetchLiveTrafficReports();
+    setApi(data);
+    setLoading(false);
   }, []);
 
   useEffect(() => {

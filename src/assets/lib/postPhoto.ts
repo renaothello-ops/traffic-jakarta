@@ -50,6 +50,25 @@ export function validatePostPhotoFile(file: File): string | null {
   return null;
 }
 
+/**
+ * Validate + resize a picked photo for preview and later upload.
+ * Throws an Error whose message is an i18n key (composer.photo*).
+ */
+export async function preparePostPhoto(
+  file: File
+): Promise<{ preview: string; file: File }> {
+  const validation = validatePostPhotoFile(file);
+  if (validation) throw new Error(validation);
+  let blob: Blob;
+  try {
+    blob = await encodePostPhotoBlob(file);
+  } catch {
+    throw new Error("composer.photoEncodeFailed");
+  }
+  const jpegFile = new File([blob], "report.jpg", { type: "image/jpeg" });
+  return { preview: URL.createObjectURL(blob), file: jpegFile };
+}
+
 /** False when Storage is not configured or photos are explicitly disabled for this build. */
 export function isPostPhotoUploadAvailable(): boolean {
   const flag = String(import.meta.env.VITE_POST_PHOTOS_ENABLED ?? "").trim();

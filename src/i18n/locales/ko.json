@@ -77,7 +77,8 @@
     "crashTitle": "문제가 발생했습니다",
     "crashBody": "이 링크는 이미 추가되어 있습니다. 다시해 주세요.",
     "tryAgain": "다시 시도",
-    "backToMap": "맵으로 돌아가기"
+    "backToMap": "맵으로 돌아가기",
+    "errorDetails": "Error details"
   },
   "notifications": {
     "title": "토",
@@ -372,7 +373,9 @@
     "photoLoadFailed": "Could not load image.",
     "photoStorageNotConfigured": "Photo upload is not configured for this build.",
     "photosUnavailable": "Photo attachments are temporarily unavailable. You can still post a text report.",
-    "photoUploadSkipped": "Photo could not be uploaded. Your text report was posted without a photo."
+    "photoUploadSkipped": "Photo could not be uploaded. Your text report was posted without a photo.",
+    "photoUploadFailed": "The photo could not be uploaded, so nothing was posted. Try again, or remove the photo to post text only.",
+    "photoAnonymousNotAllowed": "Photos cannot be attached to anonymous posts yet. Remove the photo or turn off anonymous posting."
   },
   "quickReport": {
     "title": "빠른 보고",

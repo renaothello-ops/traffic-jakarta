@@ -4,33 +4,35 @@ import { AuthProvider } from "./contexts/AuthContext";
 import { UserProfileProvider } from "./contexts/UserProfileContext";
 import AppShell from "./components/AppShell";
 import LanguageDocumentSync from "./components/LanguageDocumentSync";
+import { recordClientError } from "./assets/lib/clientErrorLog";
 import "./i18n";
 
-type BoundaryState = { error: Error | null; resetKey: number };
+type BoundaryState = { error: Error | null; resetKey: number; detail: string | null };
 
 class AppErrorBoundaryInner extends Component<
   { children: ReactNode } & WithTranslation,
   BoundaryState
 > {
-  state: BoundaryState = { error: null, resetKey: 0 };
+  state: BoundaryState = { error: null, resetKey: 0, detail: null };
 
   static getDerivedStateFromError(error: Error): Partial<BoundaryState> {
     return { error };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("[app] render crash:", error.message, info.componentStack);
+    const entry = recordClientError("boundary:app", error, info.componentStack);
+    this.setState({ detail: `${entry.message}\n${entry.stack ?? ""}`.trim() });
     if (import.meta.env.DEV) {
       console.error(error);
     }
   }
 
   private retry = () => {
-    this.setState({ error: null, resetKey: this.state.resetKey + 1 });
+    this.setState({ error: null, detail: null, resetKey: this.state.resetKey + 1 });
   };
 
   private backToMap = () => {
-    this.setState({ error: null, resetKey: this.state.resetKey + 1 });
+    this.setState({ error: null, detail: null, resetKey: this.state.resetKey + 1 });
     window.location.hash = "";
     window.history.replaceState({}, "", window.location.pathname);
   };
@@ -50,6 +52,12 @@ class AppErrorBoundaryInner extends Component<
               {t("app.backToMap")}
             </button>
           </div>
+          {this.state.detail ? (
+            <details className="tj-crash-screen__details">
+              <summary>{t("app.errorDetails")}</summary>
+              <pre>{this.state.detail}</pre>
+            </details>
+          ) : null}
         </div>
       );
     }

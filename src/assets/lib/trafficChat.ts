@@ -34,7 +34,7 @@ import { canSendMessageRequest } from "./messagePolicy";
 import { createInAppNotification } from "./inAppNotifications";
 import { isFollowing } from "./socialGraph";
 import { getPublicProfile } from "./publicProfile";
-import { encodeProfileAvatarBlob } from "./profilePhoto";
+import { encodePostPhotoBlob } from "./postPhoto";
 import { validateProfilePhotoFile } from "./profilePhotoValidation";
 import { buildConversationId } from "./conversationId";
 import { listenQuerySnapshot } from "./firestoreQueryListener";
@@ -543,7 +543,9 @@ export async function sendPhotoMessage(
   const validation = validateProfilePhotoFile(file);
   if (validation) throw new Error(validation);
   await assertCanSend(conversationId, senderUid);
-  const blob = await encodeProfileAvatarBlob(file);
+  // Full photo (max 1600px edge, EXIF stripped). The avatar encoder used before
+  // cropped every DM photo to a 512px square.
+  const blob = await encodePostPhotoBlob(file);
   const messageId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const storagePath = `chatPhotos/${conversationId}/${messageId}.jpg`;
   await uploadBytes(ref(storage, storagePath), blob, {

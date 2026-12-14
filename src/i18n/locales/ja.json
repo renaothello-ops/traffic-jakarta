@@ -169,7 +169,8 @@
     "crashTitle": "問題が発生しました",
     "crashBody": "もう一度お試しください。",
     "tryAgain": "再試行",
-    "backToMap": "地図に戻る"
+    "backToMap": "地図に戻る",
+    "errorDetails": "エラーの詳細"
   },
   "notifications": {
     "title": "通知",
@@ -422,18 +423,20 @@
     "audienceFollowers": "フォロワーのみ",
     "anonymousPublicReport": "匿名で投稿（公開報告）",
     "pickLocationBanner": "Move the marker to the correct location",
-    "noDescription": "(no description)"
+    "noDescription": "(no description)",
+    "photoUploadFailed": "写真をアップロードできなかったため、投稿していません。もう一度お試しいただくか、写真を削除してテキストのみで投稿してください。",
+    "photoAnonymousNotAllowed": "匿名投稿には現在写真を添付できません。写真を削除するか、匿名投稿をオフにしてください。"
   },
   "quickReport": {
     "title": "クイック報告",
     "signInHint": "ナビ中に報告するにはサインインしてください。",
     "waitingLocation": "現在地を取得中…",
     "shortNote": "短いメモ（任意）",
-    "postedToast": "{{type}} reported",
-    "addDetails": "Add details",
-    "photo": "Photo",
-    "voiceNote": "Voice note",
-    "reportPreviewAlt": "Report preview"
+    "postedToast": "{{type}}を報告しました",
+    "addDetails": "詳細を追加",
+    "photo": "写真",
+    "voiceNote": "音声メモ",
+    "reportPreviewAlt": "報告のプレビュー"
   },
   "comments": {
     "addPlaceholder": "コメントを追加…",

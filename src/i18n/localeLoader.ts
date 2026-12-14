@@ -36,7 +36,15 @@ export async function ensureLocaleLoaded(
     console.error("[i18n] missing locale module", code);
     return;
   }
-  const mod = await loader();
+  let mod: { default: Record<string, unknown> };
+  try {
+    mod = await loader();
+  } catch (error) {
+    // Network error or a stale chunk after redeploy: keep the app usable
+    // (keys fall back) instead of blocking the first render forever.
+    console.error("[i18n] failed to load locale bundle", code, error);
+    return;
+  }
   i18n.addResourceBundle(code, "translation", mod.default, true, true);
   loadedLocales.add(code);
   if (import.meta.env.DEV) {

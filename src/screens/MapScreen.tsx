@@ -134,6 +134,7 @@ import RouteBottomSheet from "../components/RouteBottomSheet";
 import DestinationBottomSheet from "../components/DestinationBottomSheet";
 import NavigationHud from "../components/NavigationHud";
 import QuickReportSheet from "../components/QuickReportSheet";
+import SafeBoundary from "../components/SafeBoundary";
 import NavRouteReportBanner from "../components/NavRouteReportBanner";
 import TrafficIntelligenceDevPanel from "../components/TrafficIntelligenceDevPanel";
 import MapNotificationBell from "../components/MapNotificationBell";
@@ -201,6 +202,11 @@ function buildComposerDraft(
     floodDepth: "unknown",
     floodVehicleAccess: "not_passable",
   };
+}
+
+/** MapLibre throws "Invalid LngLat object" for NaN coordinates; never render such markers. */
+function hasFiniteLngLat(p: { lat: number; lng: number }): boolean {
+  return Number.isFinite(p.lat) && Number.isFinite(p.lng);
 }
 
 export default function MapScreen() {
@@ -891,7 +897,7 @@ export default function MapScreen() {
     async (input: {
       type: PostType;
       text?: string;
-      image?: string | null;
+      imageFile?: File | null;
     }) => {
       if (!quickReportLocation) return;
       const currentUser = auth.currentUser;
@@ -901,13 +907,28 @@ export default function MapScreen() {
       }
       setQuickReportSubmitting(true);
       setQuickReportError(null);
+      const postId = allocatePostId();
+      let imageURL: string | undefined;
+      if (input.imageFile) {
+        // Same Storage path as the full composer (postPhotos/{uid}/{postId}.jpg).
+        // If the upload fails we stop here: never post silently without the photo.
+        try {
+          imageURL = await uploadPostPhoto(postId, input.imageFile);
+        } catch (uploadErr) {
+          console.error("QUICK_REPORT_PHOTO_UPLOAD", uploadErr);
+          setQuickReportError(t("composer.photoUploadFailed"));
+          setQuickReportSubmitting(false);
+          return;
+        }
+      }
       try {
         await createPost({
+          postId,
           type: input.type,
           text: input.text,
           lat: quickReportLocation.lat,
           lng: quickReportLocation.lng,
-          imageURL: input.image ?? undefined,
+          imageURL,
           ownerUid: currentUser.uid,
           displayName: userProfile?.displayName ?? null,
           authorLabel: formatPublicAuthorLabel(userProfile),
@@ -1158,7 +1179,16 @@ export default function MapScreen() {
     try {
       const postId = allocatePostId();
       let imageURL: string | undefined;
-      if (imageFile && isPostPhotoUploadAvailable()) {
+      if (imageFile) {
+        if (isAnonymous) {
+          // The Storage path contains the uploader's uid, which would de-anonymize the post.
+          setComposerError(t("composer.photoAnonymousNotAllowed"));
+          return;
+        }
+        if (!isPostPhotoUploadAvailable()) {
+          setComposerError(t("composer.photosUnavailable"));
+          return;
+        }
         try {
           imageURL = await uploadPostPhoto(postId, imageFile);
         } catch (uploadErr) {
@@ -1166,7 +1196,10 @@ export default function MapScreen() {
           if (!isPostPhotoUploadError(uploadErr)) {
             throw uploadErr;
           }
-          setToast(t("composer.photoUploadSkipped"));
+          // Keep the draft (text + photo) so the user can retry or remove the photo.
+          // Never publish a text-only post the user did not ask for.
+          setComposerError(t("composer.photoUploadFailed"));
+          return;
         }
       }
 
@@ -1519,7 +1552,7 @@ export default function MapScreen() {
         onClick={handleMapClick}
         cursor={roadMode ? "crosshair" : destPickMode ? "crosshair" : undefined}
       >
-        {destination && (
+        {destination && hasFiniteLngLat(destination) && (
           <Marker
             longitude={destination.lng}
             latitude={destination.lat}
@@ -1531,7 +1564,7 @@ export default function MapScreen() {
           </Marker>
         )}
 
-        {openComposer && draftPos && (
+        {openComposer && draftPos && hasFiniteLngLat(draftPos) && (
           <Marker
             longitude={draftPos.lng}
             latitude={draftPos.lat}
@@ -1551,7 +1584,7 @@ export default function MapScreen() {
         )}
 
         {smartTrafficEnabled &&
-          mapIntelligence?.clusters.map((cluster) => (
+          mapIntelligence?.clusters.filter(hasFiniteLngLat).map((cluster) => (
             <Marker
               key={cluster.id}
               longitude={cluster.lng}
@@ -1840,14 +1873,16 @@ export default function MapScreen() {
       )}
 
       {liveTrafficOpen && activeTab === "map" && !isNavigating ? (
-        <LiveTrafficReportsSheet
-          open={liveTrafficOpen}
-          posts={visibleMapPosts}
-          mapRef={mapRef}
-          refLat={myPos?.lat ?? center.lat}
-          refLng={myPos?.lng ?? center.lng}
-          onClose={() => setLiveTrafficOpen(false)}
-        />
+        <SafeBoundary name="LiveTrafficReportsSheet" onDismiss={() => setLiveTrafficOpen(false)}>
+          <LiveTrafficReportsSheet
+            open={liveTrafficOpen}
+            posts={visibleMapPosts}
+            mapRef={mapRef}
+            refLat={myPos?.lat ?? center.lat}
+            refLng={myPos?.lng ?? center.lng}
+            onClose={() => setLiveTrafficOpen(false)}
+          />
+        </SafeBoundary>
       ) : null}
 
       {showMapTools && (
@@ -1874,62 +1909,68 @@ export default function MapScreen() {
         !destPickMode &&
         activeTab === "map" &&
         !selectedPost && (
-        <DestinationBottomSheet
-          destination={destination}
-          routing={routing}
-          routeError={routeError}
-          onSheetElement={handleMapSheetElement}
-          onDirections={() => {
-            if (!destination) return;
-            if (myPos) {
-              void fetchRoute(destination, myPos);
-            } else {
-              setRouteError(t("errors.routeNeedsLocation"));
-            }
-          }}
-          onClose={clearRoute}
-        />
+        <SafeBoundary name="DestinationBottomSheet" onDismiss={clearRoute}>
+          <DestinationBottomSheet
+            destination={destination}
+            routing={routing}
+            routeError={routeError}
+            onSheetElement={handleMapSheetElement}
+            onDirections={() => {
+              if (!destination) return;
+              if (myPos) {
+                void fetchRoute(destination, myPos);
+              } else {
+                setRouteError(t("errors.routeNeedsLocation"));
+              }
+            }}
+            onClose={clearRoute}
+          />
+        </SafeBoundary>
       )}
 
       {routePlan &&
         activeTab === "map" &&
         nav.phase === "preview" &&
         !selectedPost && (
-        <RouteBottomSheet
-          routePlan={routePlan}
-          routing={routing}
-          routeError={routeError}
-          routeIntelligenceWarnings={routeIntelligence?.warningItems}
-          onSheetElement={handleMapSheetElement}
-          onSelectRoute={(index) =>
-            setRoutePlan((prev) => (prev ? { ...prev, selectedIndex: index } : prev))
-          }
-          onStartNavigation={() => {
-            void requestCompassAccess();
-            nav.startNavigation();
-          }}
-          onClearRoute={clearRoute}
-          onChangeDestination={() => {
-            nav.endNavigation();
-            setDestination(null);
-            setDestPickMode(true);
-            setRoutePlan(null);
-            setRouteError(null);
-            setSearchText("");
-            setSearchError(null);
-          }}
-        />
+        <SafeBoundary name="RouteBottomSheet" onDismiss={clearRoute}>
+          <RouteBottomSheet
+            routePlan={routePlan}
+            routing={routing}
+            routeError={routeError}
+            routeIntelligenceWarnings={routeIntelligence?.warningItems}
+            onSheetElement={handleMapSheetElement}
+            onSelectRoute={(index) =>
+              setRoutePlan((prev) => (prev ? { ...prev, selectedIndex: index } : prev))
+            }
+            onStartNavigation={() => {
+              void requestCompassAccess();
+              nav.startNavigation();
+            }}
+            onClearRoute={clearRoute}
+            onChangeDestination={() => {
+              nav.endNavigation();
+              setDestination(null);
+              setDestPickMode(true);
+              setRoutePlan(null);
+              setRouteError(null);
+              setSearchText("");
+              setSearchError(null);
+            }}
+          />
+        </SafeBoundary>
       )}
 
       {routePlan && destination && activeTab === "map" && isNavigating && !quickReportOpen && (
         <>
-          <NavRouteReportBanner
-            warning={routeWarnings.warning}
-            onSelect={(postId) => {
-              const post = visibleMapPosts.find((p) => p.id === postId);
-              if (post) selectPost(post);
-            }}
-          />
+          <SafeBoundary name="NavRouteReportBanner">
+            <NavRouteReportBanner
+              warning={routeWarnings.warning}
+              onSelect={(postId) => {
+                const post = visibleMapPosts.find((p) => p.id === postId);
+                if (post) selectPost(post);
+              }}
+            />
+          </SafeBoundary>
           {import.meta.env.DEV &&
           localStorage.getItem("tj_intel_dev") === "1" ? (
             <TrafficIntelligenceDevPanel
@@ -1974,19 +2015,25 @@ export default function MapScreen() {
       )}
 
       {isNavigating && quickReportOpen && (
-        <QuickReportSheet
-          open={quickReportOpen}
-          location={quickReportLocation}
-          submitting={quickReportSubmitting}
-          error={quickReportError}
-          isSignedIn={Boolean(user)}
-          onSignIn={() => void signIn()}
-          onClose={() => {
-            setQuickReportOpen(false);
-            setQuickReportError(null);
-          }}
-          onPost={submitQuickReport}
-        />
+        <SafeBoundary name="QuickReportSheet" onDismiss={() => {
+          setQuickReportOpen(false);
+          setQuickReportError(null);
+          }}>
+          <QuickReportSheet
+            open={quickReportOpen}
+            location={quickReportLocation}
+            submitting={quickReportSubmitting}
+            error={quickReportError}
+            isSignedIn={Boolean(user)}
+            photoUploadEnabled={isPostPhotoUploadAvailable()}
+            onSignIn={() => void signIn()}
+            onClose={() => {
+              setQuickReportOpen(false);
+              setQuickReportError(null);
+            }}
+            onPost={submitQuickReport}
+          />
+        </SafeBoundary>
       )}
 
       <div className="tj-tab-scaffold" aria-hidden={activeTab === "map"}>
@@ -1994,37 +2041,41 @@ export default function MapScreen() {
         className={`tj-tab-panel${activeTab !== "comment" ? " tj-tab-panel--hidden" : ""}`}
         aria-hidden={activeTab !== "comment"}
       >
-        <CommentPanel
-          posts={feedPosts}
-          userLat={myPos?.lat ?? null}
-          userLng={myPos?.lng ?? null}
-          viewerUid={user?.uid ?? null}
-          followingUids={followingUids}
-          onSelect={(p) => selectPost(p)}
-          onOpenProfile={(uid) => setPublicProfileUid(uid)}
-          onOpenUserSearch={() => setUserSearchOpen(true)}
-        />
+        <SafeBoundary name="CommentPanel">
+          <CommentPanel
+            posts={feedPosts}
+            userLat={myPos?.lat ?? null}
+            userLng={myPos?.lng ?? null}
+            viewerUid={user?.uid ?? null}
+            followingUids={followingUids}
+            onSelect={(p) => selectPost(p)}
+            onOpenProfile={(uid) => setPublicProfileUid(uid)}
+            onOpenUserSearch={() => setUserSearchOpen(true)}
+          />
+        </SafeBoundary>
       </div>
 
       <div
         className={`tj-tab-panel${activeTab !== "profile" ? " tj-tab-panel--hidden" : ""}`}
         aria-hidden={activeTab !== "profile"}
       >
-        <ProfilePanel
-          posts={posts}
-          onOpenPost={(p) => selectPost(p)}
-          unifiedNotifications={unifiedNotifications}
-          notificationUnreadCount={notificationUnreadCount}
-          onMarkNotificationRead={(n) => void markNotificationReadUnified(n)}
-          onMarkAllNotificationsRead={() => void markAllNotificationsReadUnified()}
-          onOpenTrafficAlert={openTrafficAlert}
-          onViewTrafficDetails={(alert) => {
-            setTrafficDetailAlert(alert);
-            setTrafficDetailOpen(true);
-          }}
-          onOpenProfile={(uid) => setPublicProfileUid(uid)}
-          onOpenFavoritePlaces={() => setFavoritePlacesOpen(true)}
-        />
+        <SafeBoundary name="ProfilePanel">
+          <ProfilePanel
+            posts={posts}
+            onOpenPost={(p) => selectPost(p)}
+            unifiedNotifications={unifiedNotifications}
+            notificationUnreadCount={notificationUnreadCount}
+            onMarkNotificationRead={(n) => void markNotificationReadUnified(n)}
+            onMarkAllNotificationsRead={() => void markAllNotificationsReadUnified()}
+            onOpenTrafficAlert={openTrafficAlert}
+            onViewTrafficDetails={(alert) => {
+              setTrafficDetailAlert(alert);
+              setTrafficDetailOpen(true);
+            }}
+            onOpenProfile={(uid) => setPublicProfileUid(uid)}
+            onOpenFavoritePlaces={() => setFavoritePlacesOpen(true)}
+          />
+        </SafeBoundary>
       </div>
       </div>
 
@@ -2033,50 +2084,56 @@ export default function MapScreen() {
         !destination &&
         !(routePlan && nav.phase === "preview") &&
         !destPickMode && (
-        <PostBottomSheet
-          post={selectedPost}
-          editing={editing?.id === selectedPost.id}
-          dragging={draggingPostId === selectedPost.id}
-          onClose={() => {
-            setSelectedPost(null);
-            setEditing(null);
-            setDraggingPostId(null);
-          }}
-          onEdit={() => startEdit(selectedPost)}
-          onDelete={() => removePost(selectedPost)}
-          onFocus={() => focusPost(selectedPost)}
-          onMoveMarker={() => setDraggingPostId(selectedPost.id)}
-          onFixMarker={() => setDraggingPostId(null)}
-          onRequireSignIn={() => {
-            saveAuthReturnState({
-              activeTab: "map",
-              selectedPostId: selectedPost?.id,
-            });
-            void signIn();
-          }}
-          onAskReporter={(post) => {
-            if (!user?.uid) {
+        <SafeBoundary name="PostBottomSheet" onDismiss={() => {
+          setSelectedPost(null);
+          setEditing(null);
+          setDraggingPostId(null);
+          }}>
+          <PostBottomSheet
+            post={selectedPost}
+            editing={editing?.id === selectedPost.id}
+            dragging={draggingPostId === selectedPost.id}
+            onClose={() => {
+              setSelectedPost(null);
+              setEditing(null);
+              setDraggingPostId(null);
+            }}
+            onEdit={() => startEdit(selectedPost)}
+            onDelete={() => removePost(selectedPost)}
+            onFocus={() => focusPost(selectedPost)}
+            onMoveMarker={() => setDraggingPostId(selectedPost.id)}
+            onFixMarker={() => setDraggingPostId(null)}
+            onRequireSignIn={() => {
+              saveAuthReturnState({
+                activeTab: "map",
+                selectedPostId: selectedPost?.id,
+              });
               void signIn();
-              return;
-            }
-            void startChatWithReportAuthor(user.uid, post)
-              .then((conversationId) => {
-                setChatReportContext(post);
-                setActiveChat({
-                  conversationId,
-                  peerUid: post.ownerUid!,
-                  status: "pending",
-                  pendingForUid: post.ownerUid!,
-                  lastMessageAt: Date.now(),
-                  lastPreview: "",
-                  lastSenderUid: user.uid,
-                  unreadCount: 0,
-                });
-                setSelectedPost(null);
-              })
-              .catch(() => {});
-          }}
-        />
+            }}
+            onAskReporter={(post) => {
+              if (!user?.uid) {
+                void signIn();
+                return;
+              }
+              void startChatWithReportAuthor(user.uid, post)
+                .then((conversationId) => {
+                  setChatReportContext(post);
+                  setActiveChat({
+                    conversationId,
+                    peerUid: post.ownerUid!,
+                    status: "pending",
+                    pendingForUid: post.ownerUid!,
+                    lastMessageAt: Date.now(),
+                    lastPreview: "",
+                    lastSenderUid: user.uid,
+                    unreadCount: 0,
+                  });
+                  setSelectedPost(null);
+                })
+                .catch(() => {});
+            }}
+          />
+        </SafeBoundary>
       )}
 
       {openComposer && !locationConfirmed && (
@@ -2086,201 +2143,230 @@ export default function MapScreen() {
       )}
 
       {openComposer && draftPos && (
-        <PostComposer
-          type={type}
-          text={text}
-          image={image}
-          photoUploadEnabled={isPostPhotoUploadAvailable()}
-          locationConfirmed={locationConfirmed}
-          floodDepth={floodDepth}
-          floodVehicleAccess={floodVehicleAccess}
-          submitting={submitting}
-          error={composerError}
-          hasMyLocation={myPos != null}
-          onTypeChange={setType}
-          onTextChange={setText}
-          imageFile={imageFile}
-          onImageChange={(preview, file) => {
-            setImage(preview);
-            setImageFile(file);
-          }}
-          onConfirmLocation={() => setLocationConfirmed(true)}
-          onUseMapCenter={() => {
-            const p = getMapCenterPoint();
-            setDraftPos({ lat: p.lat, lng: p.lng });
-          }}
-          onUseMyLocation={() => {
-            if (myPos) setDraftPos({ lat: myPos.lat, lng: myPos.lng });
-          }}
-          onFloodDepthChange={setFloodDepth}
-          onFloodVehicleChange={setFloodVehicleAccess}
-          onSubmit={onSubmit}
-          onClose={closeComposer}
-          textAnalysisHint={composerTextAnalysisHint}
-          postAudience={postAudience}
-          postAnonymous={postAnonymous}
-          onPostAudienceChange={setPostAudience}
-          onPostAnonymousChange={setPostAnonymous}
-        />
+        <SafeBoundary name="PostComposer" onDismiss={closeComposer}>
+          <PostComposer
+            type={type}
+            text={text}
+            image={image}
+            photoUploadEnabled={isPostPhotoUploadAvailable()}
+            locationConfirmed={locationConfirmed}
+            floodDepth={floodDepth}
+            floodVehicleAccess={floodVehicleAccess}
+            submitting={submitting}
+            error={composerError}
+            hasMyLocation={myPos != null}
+            onTypeChange={setType}
+            onTextChange={setText}
+            imageFile={imageFile}
+            onImageChange={(preview, file) => {
+              setImage(preview);
+              setImageFile(file);
+            }}
+            onConfirmLocation={() => setLocationConfirmed(true)}
+            onUseMapCenter={() => {
+              const p = getMapCenterPoint();
+              setDraftPos({ lat: p.lat, lng: p.lng });
+            }}
+            onUseMyLocation={() => {
+              if (myPos) setDraftPos({ lat: myPos.lat, lng: myPos.lng });
+            }}
+            onFloodDepthChange={setFloodDepth}
+            onFloodVehicleChange={setFloodVehicleAccess}
+            onSubmit={onSubmit}
+            onClose={closeComposer}
+            textAnalysisHint={composerTextAnalysisHint}
+            postAudience={postAudience}
+            postAnonymous={postAnonymous}
+            onPostAudienceChange={setPostAudience}
+            onPostAnonymousChange={setPostAnonymous}
+          />
+        </SafeBoundary>
       )}
 
       {notificationCenterOpen && user ? (
-        <NotificationCenterSheet
-          items={unifiedNotifications}
-          onClose={() => setNotificationCenterOpen(false)}
-          onMarkRead={(n) => void markNotificationReadUnified(n)}
-          onMarkAllRead={() => void markAllNotificationsReadUnified()}
-          onOpenPost={(postId) => {
-            setNotificationCenterOpen(false);
-            const post = posts.find((p) => p.id === postId);
-            if (post) selectPost(post, true);
-          }}
-          onOpenTraffic={openTrafficAlert}
-          onOpenProfile={(uid) => {
-            setNotificationCenterOpen(false);
-            setPublicProfileUid(uid);
-          }}
-          onViewTrafficDetails={(alert) => {
-            setTrafficDetailAlert(alert);
-            setTrafficDetailOpen(true);
-          }}
-        />
+        <SafeBoundary name="NotificationCenterSheet" onDismiss={() => setNotificationCenterOpen(false)}>
+          <NotificationCenterSheet
+            items={unifiedNotifications}
+            onClose={() => setNotificationCenterOpen(false)}
+            onMarkRead={(n) => void markNotificationReadUnified(n)}
+            onMarkAllRead={() => void markAllNotificationsReadUnified()}
+            onOpenPost={(postId) => {
+              setNotificationCenterOpen(false);
+              const post = posts.find((p) => p.id === postId);
+              if (post) selectPost(post, true);
+            }}
+            onOpenTraffic={openTrafficAlert}
+            onOpenProfile={(uid) => {
+              setNotificationCenterOpen(false);
+              setPublicProfileUid(uid);
+            }}
+            onViewTrafficDetails={(alert) => {
+              setTrafficDetailAlert(alert);
+              setTrafficDetailOpen(true);
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {messagesOpen && user ? (
-        <TrafficMessagesSheet
-          inbox={messageInbox.inbox}
-          requests={messageInbox.requests}
-          loadFailed={messageInbox.loadFailed}
-          lastError={messageInbox.lastError}
-          onClose={() => setMessagesOpen(false)}
-          onOpenUserSearch={() => {
-            setMessagesOpen(false);
-            setUserSearchOpen(true);
-          }}
-          onOpenChat={(thread) => {
-            setMessagesOpen(false);
-            setActiveChat(thread);
-            setChatReportContext(null);
-          }}
-        />
+        <SafeBoundary name="TrafficMessagesSheet" onDismiss={() => setMessagesOpen(false)}>
+          <TrafficMessagesSheet
+            inbox={messageInbox.inbox}
+            requests={messageInbox.requests}
+            loadFailed={messageInbox.loadFailed}
+            lastError={messageInbox.lastError}
+            onClose={() => setMessagesOpen(false)}
+            onOpenUserSearch={() => {
+              setMessagesOpen(false);
+              setUserSearchOpen(true);
+            }}
+            onOpenChat={(thread) => {
+              setMessagesOpen(false);
+              setActiveChat(thread);
+              setChatReportContext(null);
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {activeChat && user ? (
-        <TrafficChatSheet
-          thread={activeChat}
-          initialReport={chatReportContext}
-          mapCenter={{ lat: center.lat, lng: center.lng }}
-          onClose={() => {
-            setActiveChat(null);
-            setChatReportContext(null);
-          }}
-          onOpenProfile={(uid) => {
-            setActiveChat(null);
-            setPublicProfileUid(uid);
-          }}
-        />
+        <SafeBoundary name="TrafficChatSheet" onDismiss={() => {
+          setActiveChat(null);
+          setChatReportContext(null);
+          }}>
+          <TrafficChatSheet
+            thread={activeChat}
+            initialReport={chatReportContext}
+            mapCenter={{ lat: center.lat, lng: center.lng }}
+            onClose={() => {
+              setActiveChat(null);
+              setChatReportContext(null);
+            }}
+            onOpenProfile={(uid) => {
+              setActiveChat(null);
+              setPublicProfileUid(uid);
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {publicProfileUid ? (
-        <PublicProfileSheet
-          uid={publicProfileUid}
-          posts={posts}
-          onClose={() => setPublicProfileUid(null)}
-          onOpenPost={(p) => {
-            setPublicProfileUid(null);
-            selectPost(p, true);
-          }}
-          onMessageUser={(peerUid) => {
-            if (!user?.uid) return;
-            void openTrafficChatWithUser(user.uid, peerUid).then(({ conversationId, status }) => {
+        <SafeBoundary name="PublicProfileSheet" onDismiss={() => setPublicProfileUid(null)}>
+          <PublicProfileSheet
+            uid={publicProfileUid}
+            posts={posts}
+            onClose={() => setPublicProfileUid(null)}
+            onOpenPost={(p) => {
               setPublicProfileUid(null);
-              setActiveChat({
-                conversationId,
-                peerUid,
-                status,
-                pendingForUid: status === "pending" ? peerUid : null,
-                lastMessageAt: Date.now(),
-                lastPreview: "",
-                lastSenderUid: user.uid,
-                unreadCount: 0,
+              selectPost(p, true);
+            }}
+            onMessageUser={(peerUid) => {
+              if (!user?.uid) return;
+              void openTrafficChatWithUser(user.uid, peerUid).then(({ conversationId, status }) => {
+                setPublicProfileUid(null);
+                setActiveChat({
+                  conversationId,
+                  peerUid,
+                  status,
+                  pendingForUid: status === "pending" ? peerUid : null,
+                  lastMessageAt: Date.now(),
+                  lastPreview: "",
+                  lastSenderUid: user.uid,
+                  unreadCount: 0,
+                });
               });
-            });
-          }}
-        />
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {userSearchOpen ? (
-        <UserSearchSheet
-          onClose={() => setUserSearchOpen(false)}
-          onSelectProfile={(uid) => {
-            setUserSearchOpen(false);
-            setPublicProfileUid(uid);
-          }}
-        />
+        <SafeBoundary name="UserSearchSheet" onDismiss={() => setUserSearchOpen(false)}>
+          <UserSearchSheet
+            onClose={() => setUserSearchOpen(false)}
+            onSelectProfile={(uid) => {
+              setUserSearchOpen(false);
+              setPublicProfileUid(uid);
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {favoritePlacesOpen && user ? (
-        <FavoritePlacesSheet
-          uid={user.uid}
-          pickMode={favoritePickMode}
-          pickedLat={favoritePickMode ? center.lat : null}
-          pickedLng={favoritePickMode ? center.lng : null}
-          onClose={() => {
-            setFavoritePlacesOpen(false);
-            setFavoritePickMode(false);
-          }}
-          onStartPick={() => {
-            setFavoritePickMode(true);
-            setActiveTab("map");
-          }}
-        />
+        <SafeBoundary name="FavoritePlacesSheet" onDismiss={() => {
+          setFavoritePlacesOpen(false);
+          setFavoritePickMode(false);
+          }}>
+          <FavoritePlacesSheet
+            uid={user.uid}
+            pickMode={favoritePickMode}
+            pickedLat={favoritePickMode ? center.lat : null}
+            pickedLng={favoritePickMode ? center.lng : null}
+            onClose={() => {
+              setFavoritePlacesOpen(false);
+              setFavoritePickMode(false);
+            }}
+            onStartPick={() => {
+              setFavoritePickMode(true);
+              setActiveTab("map");
+            }}
+          />
+        </SafeBoundary>
       ) : null}
 
       {trafficDetailOpen ? (
-        <TrafficIntelligenceDetailSheet
-          open={trafficDetailOpen}
-          onClose={() => {
-            setTrafficDetailOpen(false);
-            setTrafficDetailAlert(null);
-          }}
-          intelligence={smartTrafficEnabled ? mapIntelligence : null}
-          loadingTomTom={intelligenceTomTomLoading}
-          alert={trafficDetailAlert}
-        />
+        <SafeBoundary name="TrafficIntelligenceDetailSheet" onDismiss={() => {
+          setTrafficDetailOpen(false);
+          setTrafficDetailAlert(null);
+          }}>
+          <TrafficIntelligenceDetailSheet
+            open={trafficDetailOpen}
+            onClose={() => {
+              setTrafficDetailOpen(false);
+              setTrafficDetailAlert(null);
+            }}
+            intelligence={smartTrafficEnabled ? mapIntelligence : null}
+            loadingTomTom={intelligenceTomTomLoading}
+            alert={trafficDetailAlert}
+          />
+        </SafeBoundary>
       ) : null}
 
       {editing && (
-        <EditPostSheet
-          type={editType}
-          text={editText}
-          floodDepth={editFloodDepth}
-          floodVehicleAccess={editFloodVehicleAccess}
-          onTypeChange={setEditType}
-          onTextChange={setEditText}
-          onFloodDepthChange={setEditFloodDepth}
-          onFloodVehicleChange={setEditFloodVehicleAccess}
-          onSave={saveEdit}
-          onClose={() => setEditing(null)}
-        />
+        <SafeBoundary name="EditPostSheet" onDismiss={() => setEditing(null)}>
+          <EditPostSheet
+            type={editType}
+            text={editText}
+            floodDepth={editFloodDepth}
+            floodVehicleAccess={editFloodVehicleAccess}
+            onTypeChange={setEditType}
+            onTextChange={setEditText}
+            onFloodDepthChange={setEditFloodDepth}
+            onFloodVehicleChange={setEditFloodVehicleAccess}
+            onSave={saveEdit}
+            onClose={() => setEditing(null)}
+          />
+        </SafeBoundary>
       )}
 
       {roadComposerOpen && (
-        <CommunityRoadComposer
-          points={roadPoints}
-          name={roadName}
-          description={roadDescription}
-          access={roadAccess}
-          image={roadImage}
-          submitting={roadSubmitting}
-          error={roadError}
-          onNameChange={setRoadName}
-          onDescriptionChange={setRoadDescription}
-          onAccessChange={setRoadAccess}
-          onImageChange={setRoadImage}
-          onSubmit={saveRoad}
-          onClose={() => setRoadComposerOpen(false)}
-        />
+        <SafeBoundary name="CommunityRoadComposer" onDismiss={() => setRoadComposerOpen(false)}>
+          <CommunityRoadComposer
+            points={roadPoints}
+            name={roadName}
+            description={roadDescription}
+            access={roadAccess}
+            image={roadImage}
+            submitting={roadSubmitting}
+            error={roadError}
+            onNameChange={setRoadName}
+            onDescriptionChange={setRoadDescription}
+            onAccessChange={setRoadAccess}
+            onImageChange={setRoadImage}
+            onSubmit={saveRoad}
+            onClose={() => setRoadComposerOpen(false)}
+          />
+        </SafeBoundary>
       )}
 
       {!isNavigating && !overlaySheetOpen ? (

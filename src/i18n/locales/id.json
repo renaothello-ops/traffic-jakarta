@@ -127,7 +127,8 @@
     "crashTitle": "Terjadi kesalahan",
     "crashBody": "Silakan coba lagi.",
     "tryAgain": "Coba lagi",
-    "backToMap": "Kembali ke peta"
+    "backToMap": "Kembali ke peta",
+    "errorDetails": "Detail kesalahan"
   },
   "notifications": {
     "title": "Notifications",
@@ -380,18 +381,20 @@
     "audienceFollowers": "Hanya pengikut",
     "anonymousPublicReport": "Posting anonim (laporan publik)",
     "pickLocationBanner": "Move the marker to the correct location",
-    "noDescription": "(no description)"
+    "noDescription": "(no description)",
+    "photoUploadFailed": "Foto gagal diunggah, jadi laporan belum diposting. Coba lagi, atau hapus foto untuk memposting teks saja.",
+    "photoAnonymousNotAllowed": "Foto belum dapat dilampirkan pada postingan anonim. Hapus foto atau matikan posting anonim."
   },
   "quickReport": {
     "title": "Laporan cepat",
     "signInHint": "Masuk untuk memposting saat navigasi.",
     "waitingLocation": "Menunggu lokasi saat ini…",
     "shortNote": "Catatan singkat (opsional)",
-    "postedToast": "{{type}} reported",
-    "addDetails": "Add details",
-    "photo": "Photo",
-    "voiceNote": "Voice note",
-    "reportPreviewAlt": "Report preview"
+    "postedToast": "{{type}} dilaporkan",
+    "addDetails": "Tambah detail",
+    "photo": "Foto",
+    "voiceNote": "Catatan suara",
+    "reportPreviewAlt": "Pratinjau laporan"
   },
   "comments": {
     "addPlaceholder": "Tambah komentar…",

@@ -3,15 +3,33 @@ import ReactDOM from 'react-dom/client'
 import { initI18n } from './i18n'
 import './assets/lib/maplibreSetup'
 import App from './App'
+import { recordClientError } from './assets/lib/clientErrorLog'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './index.css'
 
 window.addEventListener('error', (event) => {
-  console.error('[app] uncaught error:', event.error?.stack ?? event.message)
+  recordClientError('uncaught', event.error ?? event.message)
 })
 
 window.addEventListener('unhandledrejection', (event) => {
-  console.error('[app] unhandled rejection:', event.reason)
+  recordClientError('unhandledrejection', event.reason)
+})
+
+// After a new Vercel deployment, an already-open tab may request lazy chunks
+// (e.g. locale bundles) whose hashed filenames no longer exist. Reload once to
+// pick up the new build instead of leaving the app in a half-broken state.
+const PRELOAD_RELOAD_KEY = 'tj_preload_reload_at'
+window.addEventListener('vite:preloadError', (event) => {
+  recordClientError('preload', (event as Event & { payload?: unknown }).payload)
+  try {
+    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY) ?? 0)
+    if (Date.now() - last < 60_000) return
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()))
+  } catch {
+    return
+  }
+  event.preventDefault()
+  window.location.reload()
 })
 
 const root = document.getElementById('root')!

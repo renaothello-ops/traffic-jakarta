@@ -4,6 +4,7 @@ import type { PostType } from "../types";
 import { REPORT_TYPE_META } from "../assets/lib/reportTypes";
 import { reportTypeShortLabel } from "../assets/lib/reportTypeI18n";
 import type { QuickReportLocation } from "../assets/lib/quickReportLocation";
+import { preparePostPhoto } from "../assets/lib/postPhoto";
 import {
   getCurrentAppLanguage,
   localeTagForLanguage,
@@ -25,12 +26,14 @@ type Props = {
   submitting: boolean;
   error: string | null;
   isSignedIn: boolean;
+  /** False when Firebase Storage is not available for this build: hide the photo button. */
+  photoUploadEnabled: boolean;
   onSignIn: () => void;
   onClose: () => void;
   onPost: (input: {
     type: PostType;
     text?: string;
-    image?: string | null;
+    imageFile?: File | null;
   }) => void | Promise<void>;
 };
 
@@ -40,6 +43,7 @@ export default function QuickReportSheet({
   submitting,
   error,
   isSignedIn,
+  photoUploadEnabled,
   onSignIn,
   onClose,
   onPost,
@@ -49,6 +53,8 @@ export default function QuickReportSheet({
   const [showDetails, setShowDetails] = useState(false);
   const [text, setText] = useState("");
   const [image, setImage] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -57,7 +63,14 @@ export default function QuickReportSheet({
     setShowDetails(false);
     setText("");
     setImage(null);
+    setImageFile(null);
+    setPhotoError(null);
   }, [open]);
+
+  useEffect(() => {
+    if (!image) return;
+    return () => URL.revokeObjectURL(image);
+  }, [image]);
 
   if (!open) return null;
 
@@ -68,7 +81,7 @@ export default function QuickReportSheet({
     await onPost({
       type,
       text: text.trim() || undefined,
-      image,
+      imageFile: photoUploadEnabled ? imageFile : null,
     });
   }
 
@@ -132,13 +145,16 @@ export default function QuickReportSheet({
                   rows={2}
                 />
                 <div className="tj-quick-report-details__actions">
-                  <button
-                    type="button"
-                    className="tj-btn tj-btn--ghost tj-btn--compact"
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    📷 {t("quickReport.photo")}
-                  </button>
+                  {photoUploadEnabled ? (
+                    <button
+                      type="button"
+                      className="tj-btn tj-btn--ghost tj-btn--compact"
+                      onClick={() => fileRef.current?.click()}
+                      disabled={submitting}
+                    >
+                      📷 {t("quickReport.photo")}
+                    </button>
+                  ) : null}
                   {"webkitSpeechRecognition" in window || "SpeechRecognition" in window ? (
                     <button
                       type="button"
@@ -174,27 +190,56 @@ export default function QuickReportSheet({
                     </button>
                   ) : null}
                 </div>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="tj-file-input"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file || !file.type.startsWith("image/") || file.size > 1_500_000) return;
-                    const reader = new FileReader();
-                    reader.onload = () => setImage(reader.result as string);
-                    reader.readAsDataURL(file);
-                  }}
-                />
-                {image ? (
-                  <img
-                    src={image}
-                    alt={t("quickReport.reportPreviewAlt")}
-                    className="tj-preview-img tj-preview-img--compact"
+                {photoUploadEnabled ? (
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="tj-file-input"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setPhotoError(null);
+                      preparePostPhoto(file)
+                        .then(({ preview, file: jpeg }) => {
+                          setImage(preview);
+                          setImageFile(jpeg);
+                        })
+                        .catch((err: unknown) => {
+                          setImage(null);
+                          setImageFile(null);
+                          setPhotoError(
+                            err instanceof Error && err.message.startsWith("composer.photo")
+                              ? err.message
+                              : "composer.photoEncodeFailed"
+                          );
+                        });
+                    }}
                   />
                 ) : null}
+                {image ? (
+                  <div className="tj-quick-report-photo">
+                    <img
+                      src={image}
+                      alt={t("quickReport.reportPreviewAlt")}
+                      className="tj-preview-img tj-preview-img--compact"
+                    />
+                    <button
+                      type="button"
+                      className="tj-btn tj-btn--ghost tj-btn--compact"
+                      onClick={() => {
+                        setImage(null);
+                        setImageFile(null);
+                      }}
+                      disabled={submitting}
+                    >
+                      {t("composer.removePhoto")}
+                    </button>
+                  </div>
+                ) : null}
+                {photoError ? <p className="tj-error">{t(photoError)}</p> : null}
               </div>
             )}
 

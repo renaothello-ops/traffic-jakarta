@@ -9,8 +9,9 @@ import {
   updateDoc,
   type FirestoreError,
 } from "firebase/firestore";
-import { deleteUser } from "firebase/auth";
-import { auth, db } from "./firebase";
+import { deleteUser, GoogleAuthProvider, reauthenticateWithPopup } from "firebase/auth";
+import { deleteObject, ref as storageRef } from "firebase/storage";
+import { auth, db, storage } from "./firebase";
 import type {
   AppLanguage,
   NotificationSettings,
@@ -277,28 +278,51 @@ export async function claimUsername(
   }
 }
 
+/**
+ * Delete the signed-in account and the data the client is allowed to remove.
+ *
+ * Order matters: re-authenticate first (Firebase rejects deleteUser with
+ * auth/requires-recent-login otherwise), so we never end up with Firestore data
+ * deleted but the Auth account still alive.
+ *
+ * Own (non-anonymous) posts are deleted, not renamed: the posts update rule only
+ * allows type/text/lat/lng/imageURL/flood* changes, so the previous
+ * `username: "Deleted user"` update was rejected and the whole deletion failed
+ * for every user who had posted.
+ */
 export async function deleteAccountAndData(): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error("auth.required");
+
+  await reauthenticateWithPopup(user, new GoogleAuthProvider());
 
   const uid = user.uid;
   const profileSnap = await getDoc(userRef(uid));
   const usernameLower = profileSnap.data()?.usernameLower as string | undefined;
 
-  const postsQ = query(
-    collection(db, "posts"),
-    where("ownerUid", "==", uid),
-    limit(450)
-  );
-  const postsSnap = await getDocs(postsQ);
-  const batch = writeBatch(db);
-  for (const d of postsSnap.docs) {
-    batch.update(d.ref, {
-      username: "Deleted user",
-      text: d.data().text,
-    });
+  for (let round = 0; round < 20; round++) {
+    const postsSnap = await getDocs(
+      query(collection(db, "posts"), where("ownerUid", "==", uid), limit(400))
+    );
+    if (postsSnap.empty) break;
+    await Promise.all(
+      postsSnap.docs.map((d) =>
+        deleteObject(storageRef(storage, `postPhotos/${uid}/${d.id}.jpg`)).catch(() => {
+          /* no photo for this post, or already removed */
+        })
+      )
+    );
+    const batch = writeBatch(db);
+    for (const d of postsSnap.docs) batch.delete(d.ref);
+    await batch.commit();
+    if (postsSnap.size < 400) break;
   }
-  await batch.commit();
+
+  await deleteObject(storageRef(storage, `profilePhotos/${uid}/avatar.jpg`)).catch(() => {
+    /* no custom avatar */
+  });
+
+  await deleteDoc(doc(db, "publicProfiles", uid));
 
   if (usernameLower) {
     const unRef = usernameRef(usernameLower);
